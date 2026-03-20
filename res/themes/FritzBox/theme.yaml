@@ -1,0 +1,290 @@
+---
+author: "FritzBox Monitor v2"
+display:
+  DISPLAY_ORIENTATION: landscape
+  DISPLAY_RGB_LED: 0, 160, 240
+
+static_images:
+  BACKGROUND:
+    PATH: background.png
+    X: 0
+    Y: 0
+    WIDTH: 480
+    HEIGHT: 320
+
+static_text:
+  TEXT_TITLE:
+    TEXT: "FRITZ!BOX"
+    X: 14
+    Y: 6
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 22
+    FONT_COLOR: 0, 180, 255
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_DL_LABEL:
+    TEXT: "DOWNLOAD"
+    X: 18
+    Y: 46
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 14
+    FONT_COLOR: 0, 150, 255
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_DL_MAX_LABEL:
+    TEXT: "max"
+    X: 18
+    Y: 95
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 13
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_UL_LABEL:
+    TEXT: "UPLOAD"
+    X: 18
+    Y: 176
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 14
+    FONT_COLOR: 0, 200, 120
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_UL_MAX_LABEL:
+    TEXT: "max"
+    X: 18
+    Y: 225
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 13
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_IP_LABEL:
+    TEXT: "EXTERNAL IP"
+    X: 258
+    Y: 48
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 14
+    FONT_COLOR: 0, 160, 240
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_DHCP_LABEL:
+    TEXT: "DHCP"
+    X: 258
+    Y: 126
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 14
+    FONT_COLOR: 0, 160, 240
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_DHCP_RANGE_LABEL:
+    TEXT: "Range"
+    X: 258
+    Y: 158
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 12
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_HOSTS_LABEL:
+    TEXT: "Hosts"
+    X: 258
+    Y: 182
+    FONT: roboto/Roboto-Bold.ttf
+    FONT_SIZE: 14
+    FONT_COLOR: 0, 160, 240
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_CONN_LABEL:
+    TEXT: "Status"
+    X: 258
+    Y: 219
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 12
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_UPTIME_LABEL:
+    TEXT: "Uptime"
+    X: 258
+    Y: 250
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 12
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+  TEXT_TRAFFIC_LABEL:
+    TEXT: "Traffic"
+    X: 258
+    Y: 278
+    FONT: roboto/Roboto-Light.ttf
+    FONT_SIZE: 12
+    FONT_COLOR: 90, 90, 110
+    BACKGROUND_IMAGE: background.png
+
+STATS:
+  CUSTOM:
+    INTERVAL: 1
+
+    FritzDownloadRate:
+      TEXT:
+        SHOW: True
+        X: 18
+        Y: 64
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 26
+        FONT_COLOR: 0, 150, 255
+        BACKGROUND_IMAGE: background.png
+      LINE_GRAPH:
+        SHOW: True
+        X: 18
+        Y: 105
+        WIDTH: 216
+        HEIGHT: 55
+        MIN_VALUE: 0
+        MAX_VALUE: 100000
+        HISTORY_SIZE: 120
+        AUTOSCALE: True
+        LINE_COLOR: 0, 150, 255
+        LINE_WIDTH: 2
+        AXIS: False
+        AXIS_COLOR: 80, 80, 100
+        AXIS_FONT: roboto/Roboto-Black.ttf
+        AXIS_FONT_SIZE: 8
+        BACKGROUND_IMAGE: background.png
+
+    FritzDownloadMax:
+      TEXT:
+        SHOW: True
+        X: 65
+        Y: 94
+        FONT: roboto/Roboto-Medium.ttf
+        FONT_SIZE: 14
+        FONT_COLOR: 120, 120, 140
+        BACKGROUND_IMAGE: background.png
+
+    FritzUploadRate:
+      TEXT:
+        SHOW: True
+        X: 18
+        Y: 194
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 26
+        FONT_COLOR: 0, 200, 120
+        BACKGROUND_IMAGE: background.png
+      LINE_GRAPH:
+        SHOW: True
+        X: 18
+        Y: 235
+        WIDTH: 216
+        HEIGHT: 55
+        MIN_VALUE: 0
+        MAX_VALUE: 100000
+        HISTORY_SIZE: 120
+        AUTOSCALE: True
+        LINE_COLOR: 0, 200, 120
+        LINE_WIDTH: 2
+        AXIS: False
+        AXIS_COLOR: 80, 80, 100
+        AXIS_FONT: roboto/Roboto-Black.ttf
+        AXIS_FONT_SIZE: 8
+        BACKGROUND_IMAGE: background.png
+
+    FritzUploadMax:
+      TEXT:
+        SHOW: True
+        X: 65
+        Y: 224
+        FONT: roboto/Roboto-Medium.ttf
+        FONT_SIZE: 14
+        FONT_COLOR: 120, 120, 140
+        BACKGROUND_IMAGE: background.png
+
+    FritzExternalIP:
+      TEXT:
+        SHOW: True
+        X: 258
+        Y: 66
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 20
+        FONT_COLOR: 255, 255, 255
+        BACKGROUND_IMAGE: background.png
+
+    FritzDhcpStatus:
+      TEXT:
+        SHOW: True
+        X: 310
+        Y: 125
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 14
+        FONT_COLOR: 0, 220, 100
+        BACKGROUND_IMAGE: background.png
+
+    FritzDhcpRange:
+      TEXT:
+        SHOW: True
+        X: 310
+        Y: 157
+        FONT: roboto-mono/RobotoMono-Medium.ttf
+        FONT_SIZE: 12
+        FONT_COLOR: 200, 200, 210
+        BACKGROUND_IMAGE: background.png
+
+    FritzRouterIP:
+      TEXT:
+        SHOW: True
+        X: 380
+        Y: 125
+        FONT: roboto-mono/RobotoMono-Medium.ttf
+        FONT_SIZE: 12
+        FONT_COLOR: 160, 160, 170
+        BACKGROUND_IMAGE: background.png
+
+    FritzActiveHosts:
+      TEXT:
+        SHOW: True
+        X: 310
+        Y: 180
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 20
+        FONT_COLOR: 255, 200, 50
+        BACKGROUND_IMAGE: background.png
+
+    FritzConnectionStatus:
+      TEXT:
+        SHOW: True
+        X: 310
+        Y: 218
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 14
+        FONT_COLOR: 0, 220, 100
+        BACKGROUND_IMAGE: background.png
+
+    FritzUptime:
+      TEXT:
+        SHOW: True
+        X: 318
+        Y: 249
+        FONT: roboto/Roboto-Bold.ttf
+        FONT_SIZE: 16
+        FONT_COLOR: 0, 200, 255
+        BACKGROUND_IMAGE: background.png
+
+    FritzTotalSent:
+      TEXT:
+        SHOW: True
+        X: 318
+        Y: 270
+        FONT: roboto-mono/RobotoMono-Medium.ttf
+        FONT_SIZE: 11
+        FONT_COLOR: 0, 200, 120
+        BACKGROUND_IMAGE: background.png
+
+    FritzTotalReceived:
+      TEXT:
+        SHOW: True
+        X: 398
+        Y: 270
+        FONT: roboto-mono/RobotoMono-Medium.ttf
+        FONT_SIZE: 11
+        FONT_COLOR: 0, 150, 255
+        BACKGROUND_IMAGE: background.png

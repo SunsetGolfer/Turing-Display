@@ -1,0 +1,21 @@
+28.04.2025 10:36:28 [INFO] Loading theme PurpleGraphs from res/themes/PurpleGraphs/theme.yaml
+28.04.2025 10:36:29 [DEBUG] HW revision: A
+28.04.2025 10:36:29 [DEBUG] Auto detected COM port: /dev/ttyACM0
+28.04.2025 10:36:30 [DEBUG] Using Python 3.9.2 (default, Dec  1 2024, 12:12:57) 
+[GCC 10.2.1 20210110]
+28.04.2025 10:36:30 [WARNING] Tray icon is not supported on your platform
+28.04.2025 10:36:30 [INFO] Display reset (COM port may change)...
+28.04.2025 10:36:35 [DEBUG] Static COM port: /dev/ttyACM0
+28.04.2025 10:36:36 [DEBUG] HW sub-revision: SubRevision.TURING_3_5
+28.04.2025 10:36:36 [DEBUG] Drawing Image: BACKGROUND
+28.04.2025 10:36:36 [DEBUG] Bitmap /root/turing-smart-screen-python/res/themes/PurpleGraphs/background.png is now loaded in the cache
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_CPU
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_GPU
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_RAM
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_RAM/
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_DOWN
+28.04.2025 10:36:36 [DEBUG] Drawing Text: TEXT_UP
+28.04.2025 10:36:36 [WARNING] No supported GPU found
+29.04.2025 20:43:31 [INFO] Caught signal 15, exiting
+29.04.2025 20:43:31 [INFO] Waiting for all pending request to be sent to display (5s max)...
+29.04.2025 20:43:36 [DEBUG] (5.1s)
