@@ -1,25 +1,73 @@
 #!/usr/bin/env python3
-"""Fritz!Box Monitor for Turing Smart Screen - Landscape 480x320.
-Version: 1.1.0 - 2026-03-20
+"""Fritz!Box + BHKW Monitor for Turing Smart Screen - Landscape 480x320.
+
+Two data sources:
+  * Fritz!Box (192.168.178.1): actual WAN traffic (rates, totals, line usage)
+    System / host data of the Fritz!Box is parked (PARK_FRITZ_SYSTEM).
+  * MQTT broker (192.168.1.3): BHKW values (RPM, flow/return temperatures, ...)
+
+Version: 2.0.0 - 2026-12-29
 """
 
+import json
 import os
 import signal
 import sys
+import threading
 import time
-import math
 from datetime import datetime
 
 from PIL import Image, ImageDraw, ImageFont
-from fritzconnection import FritzConnection
 
-# Display config
+try:
+    from fritzconnection import FritzConnection
+except ImportError:  # Fritz!Box part is optional (display still runs with MQTT only)
+    FritzConnection = None
+
+# ── Display config ──────────────────────────────────────────────
 COM_PORT = "AUTO"
 REVISION = "A"
 REFRESH_INTERVAL = 2
-FRITZ_IP = "192.168.1.1"
+
+# ── Fritz!Box (WAN usage) ───────────────────────────────────────
+FRITZ_IP = "192.168.178.1"
 FRITZ_USER = "weichelt"
 FRITZ_PASSWORD = "equalis88"
+FRITZ_TIMEOUT = 4  # seconds per API call
+
+# System / host / DHCP data of the Fritz!Box is parked for now.
+PARK_FRITZ_SYSTEM = True
+
+# ── MQTT (BHKW values) ──────────────────────────────────────────
+MQTT_HOST = "192.168.1.3"
+MQTT_PORT = 1883
+MQTT_USER = "mqtt"
+MQTT_PASSWORD = "mqtt4all"
+MQTT_TLS = False
+MQTT_TOPIC_BASE = "bhkw"          # BHKW topics are bhkw/<key>
+MQTT_RAW_TOPIC = "bhkw/#"         # wildcard for the complete BHKW stream
+MQTT_KEEPALIVE = 30
+MQTT_RECONNECT_DELAY = 5
+
+# How a BHKW value is picked up from the MQTT stream:
+#   key -> list of (topic, path) pairs; path = dot separated keys inside JSON
+#   None as path = whole payload is the value (plain number/text)
+# The topic list is tried in order: dedicated topic first, then the aggregate
+# stream (bhkw/#: {"MomoRpm": 2311, ...}).
+BHKW_FIELDS = [
+    ("rpm", ["MomoRpm", "ZeusRpm", "Drehzahl", "RPM"], "u/min"),
+    ("t_flow", ["T_VL_BHKW", "T_InletHK1", "T_Vorlauf", "VL"], "°C"),
+    ("t_return", ["T_RL_BHKW", "T_OutletHK1", "T_Ruecklauf", "RL"], "°C"),
+    ("t_engine", ["T_Engine"], "°C"),
+    ("t_outside", ["T_Extern"], "°C"),
+    ("power_el", ["ElPower"], "W"),
+    ("power_th", ["ThPower"], "W"),
+    ("workload", ["_WorkLoad"], "%"),
+    ("chp_mode", ["ChpMode"], ""),
+]
+
+# Fallback: aggregate topic with all values in one JSON payload
+BHKW_AGGREGATE_TOPICS = ["bhkw", "bhkw/state", "bhkw/all", "bhkw/sensors", "bhkw/telemetry"]
 
 W, H = 480, 320
 
@@ -52,6 +100,8 @@ def sighandler(signum, frame):
     global stop
     stop = True
 
+
+# ── Formatting helpers ──────────────────────────────────────────
 
 def fmt_bytes(b):
     if b is None:
@@ -92,93 +142,386 @@ def fmt_uptime_short(seconds):
     return f"{m}m"
 
 
-def fetch_data(fc):
+def fmt_temp(value):
+    if value is None:
+        return "--"
+    return f"{float(value):.1f} °C"
+
+
+def fmt_rpm(value):
+    if value is None:
+        return "--"
+    return f"{int(round(float(value)))} U/min"
+
+
+# ── Fritz!Box WAN data (usage, not capacity) ────────────────────
+
+def fetch_fritz_wan(fc):
+    """Fetch only the internet connection usage from the Fritz!Box.
+
+    System data (hosts, DHCP, device info) is intentionally not fetched
+    while PARK_FRITZ_SYSTEM is True.
+    """
     data = {"ts": datetime.now(), "error": None}
+    if fc is None:
+        data["error"] = "fritzconnection not installed"
+        return data
+
+    def call(service, action, **kw):
+        return fc.call_action(service, action, **kw)
+
     try:
-        # Device info
-        dev = fc.call_action("DeviceInfo1", "GetInfo")
-        data["model"] = dev.get("NewModelName", "?")
-        data["fw"] = dev.get("NewSoftwareVersion", "?")
-        data["uptime"] = dev.get("NewUpTime")
+        # Current throughput + totals (this is the actual usage)
+        addon = call("WANCommonIFC1", "GetAddonInfos")
+        data["rate_up"] = addon.get("NewByteSendRate", 0) or 0
+        data["rate_down"] = addon.get("NewByteReceiveRate", 0) or 0
+        data["total_sent"] = (addon.get("NewX_AVM_DE_TotalBytesSent64")
+                              or addon.get("NewTotalBytesSent") or 0)
+        data["total_recv"] = (addon.get("NewX_AVM_DE_TotalBytesReceived64")
+                              or addon.get("NewTotalBytesReceived") or 0)
+        data["link"] = addon.get("NewPhysicalLinkStatus", "?") or "?"
 
-        # WAN capacity
-        wan = fc.call_action("WANCommonIFC1", "GetCommonLinkProperties")
-        data["access_type"] = wan.get("NewWANAccessType", "?")
-        data["max_up"] = wan.get("NewLayer1UpstreamMaxBitRate")
-        data["max_down"] = wan.get("NewLayer1DownstreamMaxBitRate")
-        data["link"] = wan.get("NewPhysicalLinkStatus", "?")
-
-        # Current rates
-        addon = fc.call_action("WANCommonIFC1", "GetAddonInfos")
-        data["rate_up"] = addon.get("NewByteSendRate", 0)
-        data["rate_down"] = addon.get("NewByteReceiveRate", 0)
-        data["total_sent"] = addon.get("NewX_AVM_DE_TotalBytesSent64") or addon.get("NewTotalBytesSent")
-        data["total_recv"] = addon.get("NewX_AVM_DE_TotalBytesReceived64") or addon.get("NewTotalBytesReceived")
-        data["dns1"] = addon.get("NewDNSServer1", "")
-
-        # External IP
-        for svc in ["WANIPConn1", "WANPPPConnection1"]:
-            try:
-                ip = fc.call_action(svc, "GetExternalIPAddress")
-                data["ext_ip"] = ip.get("NewExternalIPAddress", "?")
-                break
-            except Exception:
-                continue
-
+        # Only the negotiated capacity is needed as reference for the bars.
         try:
-            st = fc.call_action("WANIPConn1", "GetStatusInfo")
+            wan = call("WANCommonIFC1", "GetCommonLinkProperties")
+            data["max_up"] = wan.get("NewLayer1UpstreamMaxBitRate", 0) or 0
+            data["max_down"] = wan.get("NewLayer1DownstreamMaxBitRate", 0) or 0
+            data["access_type"] = wan.get("NewWANAccessType", "?") or "?"
+        except Exception:
+            data["max_up"] = data.get("max_up", 0)
+            data["max_down"] = data.get("max_down", 0)
+
+        # Connection uptime / status (small, useful for usage context)
+        try:
+            st = call("WANIPConn1", "GetStatusInfo")
             data["wan_uptime"] = st.get("NewUptime")
             data["wan_status"] = st.get("NewConnectionStatus", "?")
         except Exception:
             data["wan_status"] = "?"
 
-        try:
-            ipv6 = fc.call_action("WANIPConn1", "X_AVM_DE_GetExternalIPv6Address")
-            data["ext_ipv6"] = ipv6.get("NewExternalIPv6Address", "")
-        except Exception:
-            data["ext_ipv6"] = ""
-
-        # DHCP
-        dhcp = fc.call_action("LANHostConfigManagement1", "GetInfo")
-        data["dhcp_on"] = dhcp.get("NewDHCPServerEnable", False)
-        data["dhcp_min"] = dhcp.get("NewMinAddress", "")
-        data["dhcp_max"] = dhcp.get("NewMaxAddress", "")
-        data["router_ip"] = dhcp.get("NewIPRouters", "")
-        data["subnet"] = dhcp.get("NewSubnetMask", "")
-
-        # Hosts
-        cnt = fc.call_action("Hosts1", "GetHostNumberOfEntries").get("NewHostNumberOfEntries", 0)
-        data["host_count"] = cnt
-        active = []
-        dhcp_hosts = []
-        for i in range(min(cnt, 300)):
+        if not PARK_FRITZ_SYSTEM:
+            # Parked system data - only fetched when explicitly enabled again
             try:
-                h = fc.call_action("Hosts1", "GetGenericHostEntry", NewIndex=i)
-                if h.get("NewActive"):
-                    host_info = {
-                        "name": h.get("NewHostName", "?")[:20],
-                        "ip": h.get("NewIPAddress", ""),
-                        "iface": h.get("NewInterfaceType", ""),
-                        "mac": h.get("NewMACAddress", ""),
-                        "lease_time": h.get("NewLeaseTimeRemaining", 0),
-                        "dhcp": h.get("NewAddressSource", "") == "DHCP",
-                    }
-                    active.append(host_info)
-                    if host_info["dhcp"]:
-                        dhcp_hosts.append(host_info)
+                dev = call("DeviceInfo1", "GetInfo")
+                data["model"] = dev.get("NewModelName", "?")
+                data["fw"] = dev.get("NewSoftwareVersion", "?")
+                data["uptime"] = dev.get("NewUpTime")
             except Exception:
-                continue
-        data["active_hosts"] = active
-        data["active_count"] = len(active)
-        # Sort DHCP hosts by lease time remaining (shortest = most recent)
-        dhcp_hosts.sort(key=lambda x: x.get("lease_time", 0))
-        data["dhcp_hosts"] = dhcp_hosts[:3]  # Last 3 DHCP requests
-
+                pass
     except Exception as e:
         data["error"] = str(e)
 
     return data
 
+
+class FritzSource:
+    """Background thread that keeps the WAN usage fresh."""
+
+    def __init__(self, interval=REFRESH_INTERVAL):
+        self.interval = interval
+        self._data = fetch_fritz_wan(None)
+        self._lock = threading.Lock()
+        self._fc = None
+        self._thread = None
+        self._stop = False
+        self._last_attempt = 0.0
+
+    def start(self):
+        if FritzConnection is None:
+            return
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop = True
+
+    def _run(self):
+        while not self._stop:
+            t0 = time.time()
+            # while the router is unreachable, only retry every ~10 s
+            with self._lock:
+                last_error = self._data.get("error")
+            if last_error and (time.time() - self._last_attempt) < 10:
+                time.sleep(1)
+                continue
+            self._last_attempt = time.time()
+            try:
+                if self._fc is None:
+                    self._fc = FritzConnection(
+                        address=FRITZ_IP,
+                        user=FRITZ_USER,
+                        password=FRITZ_PASSWORD,
+                        timeout=FRITZ_TIMEOUT,
+                    )
+                data = fetch_fritz_wan(self._fc)
+            except Exception as e:
+                self._fc = None
+                data = {"ts": datetime.now(), "error": str(e)[:80]}
+                # keep last known values visible while the router is unreachable
+            with self._lock:
+                if not data.get("error"):
+                    self._data = data
+                else:
+                    # keep showing the last valid values while the router is unreachable
+                    last = self._data if not self._data.get("error") else {}
+                    merged = dict(last)
+                    merged.update(data)
+                    self._data = merged
+            # Keep the requested cadence
+            sleep = max(0.2, self.interval - (time.time() - t0))
+            time.sleep(sleep)
+
+    def get(self):
+        with self._lock:
+            return dict(self._data)
+
+
+# ── MQTT: BHKW values ───────────────────────────────────────────
+
+def _extract_value(payload, path):
+    """Extract a scalar from an MQTT payload (JSON or plain)."""
+    try:
+        obj = json.loads(payload)
+    except Exception:
+        # plain payload: try number
+        try:
+            return float(payload.strip().replace(",", "."))
+        except Exception:
+            return payload.strip() or None
+
+    if path is None:
+        if isinstance(obj, dict):
+            # single-key JSON like {"MomoRpm": 2311} or {"value": 2311}
+            if "value" in obj:
+                return _scalar(obj.get("value"))
+            for k, v in obj.items():
+                if isinstance(v, (int, float, str)):
+                    return _scalar(v)
+                if isinstance(v, dict) and "value" in v:
+                    return _scalar(v["value"])
+            return None
+        return _scalar(obj)
+
+    cur = obj
+    for part in path.split("."):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
+        if cur is None:
+            return None
+    return _scalar(cur)
+
+
+def _scalar(v):
+    if isinstance(v, dict):
+        if "value" in v:
+            return _scalar(v["value"])
+        return None
+    if isinstance(v, list):
+        if v and isinstance(v[0], dict) and "value" in v[0]:
+            return _scalar(v[0]["value"])
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v.replace(",", "."))
+        except Exception:
+            return v
+    return None
+
+
+class BhkwSource:
+    """Subscribe to the MQTT broker and keep the BHKW values."""
+
+    def __init__(self, fields=BHKW_FIELDS):
+        self.fields = fields
+        self._lock = threading.Lock()
+        self._values = {}      # key -> (value, ts)
+        self._agg_topics = set(BHKW_AGGREGATE_TOPICS)
+        self._client = None
+        self._thread = None
+        self._stop = False
+        self._connected = False
+        self._error = None
+        self._last_msg = 0.0
+
+    # -- public API -------------------------------------------------
+    def start(self):
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError:
+            self._error = "paho-mqtt not installed"
+            return
+        self._mqtt = mqtt
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop = True
+        self._teardown()
+
+    def get(self):
+        with self._lock:
+            return {
+                "values": {k: v[0] for k, v in self._values.items()},
+                "ages": {k: (time.time() - v[1]) for k, v in self._values.items()},
+                "connected": self._connected,
+                "error": self._error,
+                "last_msg_age": (time.time() - self._last_msg) if self._last_msg else None,
+            }
+
+    # -- internals --------------------------------------------------
+    def _run(self):
+        while not self._stop:
+            connected_once = self._connect_once()
+            if self._stop:
+                break
+            if connected_once:
+                # connected: keep running until the connection drops
+                while not self._stop and self._client is not None and self._connected:
+                    time.sleep(1)
+            if not self._stop:
+                time.sleep(MQTT_RECONNECT_DELAY)
+
+    def _teardown(self):
+        client, self._client = self._client, None
+        if client is None:
+            return
+        self._connected = False
+        try:
+            client.disconnect()
+        except Exception:
+            pass
+        try:
+            client.loop_stop()
+        except Exception:
+            pass
+
+    def _connect_once(self):
+        mqtt = self._mqtt
+        try:
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                                 client_id=f"turing-bhkw-{os.getpid()}",
+                                 clean_session=True)
+        except Exception:
+            client = mqtt.Client(client_id=f"turing-bhkw-{os.getpid()}", clean_session=True)
+
+        if MQTT_USER:
+            client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+        if MQTT_TLS:
+            client.tls_set()
+        client.reconnect_delay_set(min_delay=1, max_delay=10)
+
+        client.on_connect = self._on_connect
+        client.on_message = self._on_message
+        client.on_disconnect = self._on_disconnect
+
+        self._client = client
+        try:
+            client.connect(MQTT_HOST, MQTT_PORT, MQTT_KEEPALIVE)
+            client.loop_start()
+            return True
+        except Exception as e:
+            self._error = str(e)[:80]
+            self._connected = False
+            self._teardown()
+            return False
+
+    def _on_connect(self, client, userdata, flags, rc, properties=None):
+        self._connected = True
+        self._error = None
+        # subscribe to dedicated per-value topics + the aggregate stream
+        for topic in self._sub_topics():
+            try:
+                client.subscribe(topic, qos=0)
+            except Exception:
+                pass
+        # also listen to the complete BHKW stream (the wildcard delivers
+        # every BHKW message, whatever the exact topic layout is)
+        try:
+            client.subscribe(MQTT_RAW_TOPIC, qos=0)
+        except Exception:
+            pass
+
+    def _on_disconnect(self, client, userdata, *args):
+        self._connected = False
+
+    def _sub_topics(self):
+        topics = set()
+        for key, names, unit in self.fields:
+            for name in names:
+                topics.add(f"{MQTT_TOPIC_BASE}/{name}")
+                topics.add(f"{MQTT_TOPIC_BASE}/{name}/state")
+                topics.add(f"{MQTT_TOPIC_BASE}/{name}/value")
+        topics.update(self._agg_topics)
+        return sorted(topics)
+
+    def _on_message(self, client, userdata, msg):
+        topic = msg.topic
+        try:
+            payload = msg.payload.decode("utf-8", errors="replace")
+        except Exception:
+            return
+        self._last_msg = time.time()
+
+        # 1) aggregate JSON payload: {"MomoRpm": 2311, "_WorkLoad": 45, ...}
+        if topic in self._agg_topics or topic.rstrip("/") in self._agg_topics:
+            self._apply_agg(payload)
+            return
+
+        # 2) per-value topic whose path names a field
+        #    (bhkw/<name>, bhkw/<name>/state, bhkw/<name>/value ...)
+        parts = [p for p in topic.split("/") if p]
+        if parts and parts[0] == MQTT_TOPIC_BASE:
+            for i in range(1, len(parts)):
+                key = self._match_key(parts[i])
+                if key:
+                    self._set(key, _extract_value(payload, None))
+                    return
+
+        # 3) a JSON object in the BHKW stream may carry several values at once
+        self._apply_agg(payload)
+
+    def _apply_agg(self, payload):
+        try:
+            obj = json.loads(payload)
+        except Exception:
+            return
+        if not isinstance(obj, dict):
+            return
+        # flatten one level: some streams send {"MomoRpm": {"value": 2311}}
+        flat = {}
+        for k, v in obj.items():
+            flat[k] = v
+            if isinstance(v, dict):
+                for k2, v2 in v.items():
+                    flat.setdefault(k2, v2)
+        for key, names, unit in self.fields:
+            for name in names:
+                if name in flat:
+                    val = _scalar(flat[name])
+                    if val is not None:
+                        self._set(key, val)
+                        break
+
+    def _match_key(self, name):
+        low = name.lower()
+        for key, names, unit in self.fields:
+            for n in names:
+                if low == n.lower():
+                    return key
+        return None
+
+    def _set(self, key, val):
+        if val is None or (isinstance(val, float) and val != val):
+            return
+        with self._lock:
+            self._values[key] = (val, time.time())
+
+
+# ── Rendering ───────────────────────────────────────────────────
 
 def draw_rounded_rect(draw, xy, radius, fill):
     x0, y0, x1, y1 = xy
@@ -192,197 +535,186 @@ def draw_rounded_rect(draw, xy, radius, fill):
 
 def draw_bar(draw, x, y, w, h, pct, color, bg_color=COLOR_BAR_BG):
     draw.rectangle([x, y, x + w, y + h], fill=bg_color)
-    fw = int(w * min(pct, 100) / 100)
+    fw = int(w * min(max(pct, 0), 100) / 100)
     if fw > 0:
         draw.rectangle([x, y, x + fw, y + h], fill=color)
 
 
-def render(data):
+def render(wan, bhkw):
     img = Image.new("RGB", (W, H), COLOR_BG)
     draw = ImageDraw.Draw(img)
 
-    # Fonts
     f_title = ImageFont.truetype(FONT_BOLD, 16)
     f_label = ImageFont.truetype(FONT_REG, 11)
     f_value = ImageFont.truetype(FONT_BOLD, 14)
-    f_big = ImageFont.truetype(FONT_BOLD, 22)
     f_small = ImageFont.truetype(FONT_LIGHT, 10)
     f_mono = ImageFont.truetype(FONT_MONO, 10)
-    f_huge = ImageFont.truetype(FONT_BOLD, 28)
+
+    ts = wan.get("ts", datetime.now())
+    time_str = ts.strftime("%H:%M:%S")
 
     # ── Header bar ──
-    draw_rounded_rect(draw, (0, 0, W - 1, 32), 0, COLOR_HEADER)
+    draw.rectangle([0, 0, W - 1, 32], fill=COLOR_HEADER)
     draw.text((12, 8), "FRITZ!BOX", font=f_title, fill=COLOR_ACCENT)
-    model = data.get("model", "?")
-    draw.text((130, 9), model, font=f_label, fill=COLOR_DIM)
-    ts = data.get("ts", datetime.now())
-    time_str = ts.strftime("%H:%M:%S")
-    draw.text((W - 80, 8), time_str, font=f_value, fill=COLOR_TEXT)
+    draw.text((130, 9), "INTERNET USAGE", font=f_label, fill=COLOR_DIM)
 
-    link = data.get("link", "?")
+    link = wan.get("link", "?")
     link_color = COLOR_GREEN if link == "Up" else COLOR_ERR
-    draw.text((W - 140, 10), f"●", font=f_label, fill=link_color)
-    draw.text((W - 128, 9), link, font=f_label, fill=link_color)
+    draw.ellipse([W - 152, 12, W - 144, 20], fill=link_color)
+    draw.text((W - 138, 9), link, font=f_label, fill=link_color)
+    draw.text((W - 80, 7), time_str, font=f_value, fill=COLOR_TEXT)
 
-    # ── Error state ──
-    if data.get("error"):
-        draw.text((10, 100), f"Connection Error:", font=f_value, fill=COLOR_ERR)
-        draw.text((10, 120), data["error"][:50], font=f_small, fill=COLOR_DIM)
-        return img
-
-    # ── LEFT COLUMN: WAN Speed ──
+    # ── LEFT: WAN usage (rates are the actual usage, not the capacity) ──
     col1_x = 8
     col1_w = 232
-
-    # Panel background
     draw_rounded_rect(draw, (col1_x, 38, col1_x + col1_w, 178), 8, COLOR_PANEL)
 
-    # Section header
-    draw.text((col1_x + 10, 42), "WAN CONNECTION", font=f_label, fill=COLOR_ACCENT)
-    acc = data.get("access_type", "?")
-    draw.text((col1_x + 150, 42), acc, font=f_label, fill=COLOR_DIM)
+    draw.text((col1_x + 10, 42), "INTERNET CONNECTION", font=f_label, fill=COLOR_ACCENT)
+    acc = wan.get("access_type", "?")
+    if acc and acc != "?":
+        draw.text((col1_x + 158, 42), acc, font=f_label, fill=COLOR_DIM)
 
-    # Upload bar
-    max_up = data.get("max_up", 0) or 0
-    rate_up = data.get("rate_up", 0) or 0
-    up_pct = (rate_up / (max_up / 8)) * 100 if max_up > 0 else 0
-    draw.text((col1_x + 10, 58), "UP", font=f_label, fill=COLOR_UP)
-    draw_bar(draw, col1_x + 32, 60, col1_w - 80, 10, up_pct, COLOR_UP)
-    draw.text((col1_x + 32 + col1_w - 75, 57), fmt_rate(rate_up), font=f_mono, fill=COLOR_UP)
-    draw.text((col1_x + 10, 74), f"{fmt_bitrate_mbps(max_up)} Mbit/s max", font=f_small, fill=COLOR_DIM)
+    if wan.get("error") and "rate_up" not in wan:
+        draw.text((col1_x + 10, 62), "FRITZ FAIL:", font=f_label, fill=COLOR_ERR)
+        draw.text((col1_x + 10, 78), str(wan["error"])[:40], font=f_small, fill=COLOR_DIM)
+    else:
+        if wan.get("error"):
+            # router unreachable: keep showing the last known usage values
+            draw.text((col1_x + 10, 160), "router offline: showing last values", font=f_small, fill=COLOR_WARN)
+        max_up = wan.get("max_up", 0) or 0
+        rate_up = wan.get("rate_up", 0) or 0
+        max_down = wan.get("max_down", 0) or 0
+        rate_down = wan.get("rate_down", 0) or 0
+        up_pct = (rate_up / (max_up / 8)) * 100 if max_up > 0 else 0
+        down_pct = (rate_down / (max_down / 8)) * 100 if max_down > 0 else 0
 
-    # Download bar
-    max_down = data.get("max_down", 0) or 0
-    rate_down = data.get("rate_down", 0) or 0
-    down_pct = (rate_down / (max_down / 8)) * 100 if max_down > 0 else 0
-    draw.text((col1_x + 10, 92), "DN", font=f_label, fill=COLOR_DOWN)
-    draw_bar(draw, col1_x + 32, 94, col1_w - 80, 10, down_pct, COLOR_DOWN)
-    draw.text((col1_x + 32 + col1_w - 75, 91), fmt_rate(rate_down), font=f_mono, fill=COLOR_DOWN)
-    draw.text((col1_x + 10, 108), f"{fmt_bitrate_mbps(max_down)} Mbit/s max", font=f_small, fill=COLOR_DIM)
+        # Upload: actual rate + bar showing how much of the line is used
+        draw.text((col1_x + 10, 58), "UP", font=f_label, fill=COLOR_UP)
+        draw_bar(draw, col1_x + 32, 60, 106, 10, up_pct, COLOR_UP)
+        draw.text((col1_x + 144, 57), fmt_rate(rate_up), font=f_mono, fill=COLOR_UP)
+        draw.text((col1_x + 10, 74), f"{up_pct:.1f}% of {fmt_bitrate_mbps(max_up)} Mbit/s", font=f_small, fill=COLOR_DIM)
 
-    # Totals
-    ts_b = data.get("total_sent", 0)
-    tr_b = data.get("total_recv", 0)
-    draw.text((col1_x + 10, 126), "Sent:", font=f_label, fill=COLOR_DIM)
-    draw.text((col1_x + 48, 126), fmt_bytes(int(ts_b)) if ts_b else "N/A", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col1_x + 10, 142), "Recv:", font=f_label, fill=COLOR_DIM)
-    draw.text((col1_x + 48, 142), fmt_bytes(int(tr_b)) if tr_b else "N/A", font=f_mono, fill=COLOR_TEXT)
+        # Download
+        draw.text((col1_x + 10, 92), "DN", font=f_label, fill=COLOR_DOWN)
+        draw_bar(draw, col1_x + 32, 94, 106, 10, down_pct, COLOR_DOWN)
+        draw.text((col1_x + 144, 91), fmt_rate(rate_down), font=f_mono, fill=COLOR_DOWN)
+        draw.text((col1_x + 10, 108), f"{down_pct:.1f}% of {fmt_bitrate_mbps(max_down)} Mbit/s", font=f_small, fill=COLOR_DIM)
 
-    # Uptime
-    wup = data.get("wan_uptime")
-    draw.text((col1_x + 140, 126), "Uptime:", font=f_label, fill=COLOR_DIM)
-    draw.text((col1_x + 185, 126), fmt_uptime_short(wup), font=f_mono, fill=COLOR_TEXT)
-    draw.text((col1_x + 140, 142), "Box:", font=f_label, fill=COLOR_DIM)
-    draw.text((col1_x + 172, 142), fmt_uptime_short(data.get("uptime")), font=f_mono, fill=COLOR_TEXT)
+        # Totals (cumulative data through the WAN interface)
+        ts_b = wan.get("total_sent", 0) or 0
+        tr_b = wan.get("total_recv", 0) or 0
+        draw.text((col1_x + 10, 128), "Total out:", font=f_label, fill=COLOR_DIM)
+        draw.text((col1_x + 76, 128), fmt_bytes(int(ts_b)) if ts_b else "N/A", font=f_mono, fill=COLOR_TEXT)
+        draw.text((col1_x + 10, 144), "Total in:", font=f_label, fill=COLOR_DIM)
+        draw.text((col1_x + 76, 144), fmt_bytes(int(tr_b)) if tr_b else "N/A", font=f_mono, fill=COLOR_TEXT)
 
-    # Firmware
-    draw.text((col1_x + 10, 158), f"FW: {data.get('fw', '?')}", font=f_small, fill=COLOR_DIM)
+        # Connection uptime
+        draw.text((col1_x + 10, 160), "conn up:", font=f_label, fill=COLOR_DIM)
+        draw.text((col1_x + 66, 160), fmt_uptime_short(wan.get("wan_uptime")), font=f_mono, fill=COLOR_TEXT)
 
-    # ── RIGHT COLUMN: External IP ──
+    # ── RIGHT: BHKW from MQTT ──
     col2_x = 248
     col2_w = 224
+    draw_rounded_rect(draw, (col2_x, 38, col2_x + col2_w, 178), 8, COLOR_PANEL)
 
-    draw_rounded_rect(draw, (col2_x, 38, col2_x + col2_w, 100), 8, COLOR_PANEL)
-    draw.text((col2_x + 10, 42), "EXTERNAL IP", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col2_x + 10, 58), data.get("ext_ip", "?"), font=f_value, fill=COLOR_WHITE)
-    ipv6 = data.get("ext_ipv6", "")
-    if ipv6:
-        draw.text((col2_x + 10, 76), ipv6[:30], font=f_mono, fill=COLOR_DIM)
-    draw.text((col2_x + 10, 90), f"DNS: {data.get('dns1', '')}", font=f_mono, fill=COLOR_DIM)
+    draw.text((col2_x + 10, 42), "BHKW", font=f_label, fill=COLOR_ACCENT)
+    mqtt_ok = bhkw.get("connected")
+    mqtt_color = COLOR_GREEN if mqtt_ok else COLOR_ERR
+    draw.ellipse([col2_x + 52, 46, col2_x + 60, 54], fill=mqtt_color)
+    draw.text((col2_x + 64, 42), "MQTT", font=f_label, fill=mqtt_color)
 
-    # ── DHCP Panel ──
-    draw_rounded_rect(draw, (col2_x, 106, col2_x + col2_w, 178), 8, COLOR_PANEL)
-    draw.text((col2_x + 10, 110), "DHCP SERVER", font=f_label, fill=COLOR_ACCENT)
-    dhcp_color = COLOR_GREEN if data.get("dhcp_on") else COLOR_ERR
-    dhcp_txt = "ON" if data.get("dhcp_on") else "OFF"
-    draw.text((col2_x + 120, 110), dhcp_txt, font=f_label, fill=dhcp_color)
-    draw.text((col2_x + 10, 126), f"Range: {data.get('dhcp_min', '?')} - {data.get('dhcp_max', '?')}", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col2_x + 10, 140), f"Router: {data.get('router_ip', '?')}", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col2_x + 10, 154), f"Mask:   {data.get('subnet', '?')}", font=f_mono, fill=COLOR_DIM)
+    vals = bhkw.get("values", {})
+    age = bhkw.get("last_msg_age")
+    if not mqtt_ok and not vals:
+        draw.text((col2_x + 10, 60), "MQTT not connected", font=f_small, fill=COLOR_ERR)
+        if bhkw.get("error"):
+            draw.text((col2_x + 10, 74), str(bhkw["error"])[:34], font=f_small, fill=COLOR_DIM)
+    elif not vals:
+        draw.text((col2_x + 10, 60), "waiting for BHKW data...", font=f_small, fill=COLOR_DIM)
+        draw.text((col2_x + 10, 74), f"broker {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
+    else:
+        # Rows: RPM, flow, return (temperature) - the values asked for
+        rows = [
+            ("RPM", fmt_rpm(vals.get("rpm")), COLOR_ACCENT2),
+            ("FLOW", fmt_temp(vals.get("t_flow")), COLOR_WARN),
+            ("RET", fmt_temp(vals.get("t_return")), COLOR_ACCENT),
+        ]
+        y = 60
+        for label, value, color in rows:
+            draw.text((col2_x + 10, y), label, font=f_label, fill=COLOR_DIM)
+            draw.text((col2_x + 50, y - 2), value, font=f_mono, fill=color)
+            y += 22
 
-    # ── Recent DHCP Requests Panel ──
-    dhcp_req_y = 186
-    draw_rounded_rect(draw, (col2_x, dhcp_req_y, col2_x + col2_w, H - 1), 8, COLOR_PANEL)
-    draw.text((col2_x + 10, dhcp_req_y + 4), "RECENT DHCP", font=f_label, fill=COLOR_ACCENT)
-    
-    dhcp_hosts = data.get("dhcp_hosts", [])
-    row_h = 14
-    for i, host in enumerate(dhcp_hosts[:3]):
-        row_y = dhcp_req_y + 20 + i * row_h
-        name = host.get("name", "?")[:12]
-        ip = host.get("ip", "?")
-        iface = host.get("iface", "")
-        iface_short = "WiFi" if "802.11" in iface else ("Eth" if "Ethernet" in iface else iface[:4])
-        lease = host.get("lease_time", 0)
-        lease_str = f"{lease}s" if lease < 3600 else f"{lease // 3600}h"
-        draw.text((col2_x + 10, row_y), name, font=f_mono, fill=COLOR_TEXT)
-        draw.text((col2_x + 100, row_y), ip, font=f_mono, fill=COLOR_DIM)
-        iface_color = COLOR_ACCENT if "802.11" in iface else COLOR_ACCENT2
-        draw.text((col2_x + 185, row_y), iface_short, font=f_mono, fill=iface_color)
-        draw.text((col2_x + 200, row_y), lease_str, font=f_mono, fill=COLOR_DIM)
+        # Optional extra values (small line)
+        extra = []
+        if vals.get("power_el") is not None:
+            extra.append(f"{int(round(vals['power_el']))}W")
+        if vals.get("power_th") is not None:
+            extra.append(f"{int(round(vals['power_th']))}Wth")
+        if vals.get("t_engine") is not None:
+            extra.append(f"Eng {vals['t_engine']:.0f}°C")
+        if extra:
+            draw.text((col2_x + 10, 128), "  ".join(extra), font=f_small, fill=COLOR_DIM)
 
-    # ── BOTTOM: Active Hosts (left side only) ──
+        if age is not None:
+            draw.text((col2_x + 10, 146), f"last msg {age:.0f}s ago", font=f_small, fill=COLOR_DIM)
+        if not mqtt_ok:
+            draw.text((col2_x + 10, 160), "MQTT offline", font=f_small, fill=COLOR_WARN)
+
+    # ── BOTTOM: BHKW details + status ──
     bottom_y = 186
     draw_rounded_rect(draw, (col1_x, bottom_y, col1_x + col1_w, H - 1), 8, COLOR_PANEL)
+    draw.text((col1_x + 12, bottom_y + 4), "BHKW - MQTT", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col1_x + 12, bottom_y + 22), f"broker: {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
 
-    ac = data.get("active_count", 0)
-    tc = data.get("host_count", 0)
-    draw.text((col1_x + 12, bottom_y + 4), "ACTIVE HOSTS", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col1_x + 130, bottom_y + 4), f"{ac} / {tc}", font=f_label, fill=COLOR_WARN if ac > 50 else COLOR_GREEN)
+    # show values whenever we have them, even if the broker just dropped
+    if vals:
+        rows2 = [
+            ("Engine temp", fmt_temp(vals.get("t_engine")) if vals.get("t_engine") is not None else "--"),
+            ("Outside", fmt_temp(vals.get("t_outside")) if vals.get("t_outside") is not None else "--"),
+            ("Workload", f"{vals['workload']:.0f} %" if vals.get("workload") is not None else "--"),
+            ("Elec power", f"{vals['power_el']:.0f} W" if vals.get("power_el") is not None else "--"),
+            ("Therm power", f"{vals['power_th']:.0f} W" if vals.get("power_th") is not None else "--"),
+        ]
+        y = bottom_y + 40
+        for label, value in rows2:
+            if y + 12 > H - 4:
+                break
+            draw.text((col1_x + 12, y), label, font=f_small, fill=COLOR_DIM)
+            draw.text((col1_x + 100, y), value, font=f_mono, fill=COLOR_TEXT)
+            y += 13
+    elif mqtt_ok:
+        draw.text((col1_x + 12, bottom_y + 40), "waiting for BHKW values...", font=f_small, fill=COLOR_DIM)
+    else:
+        draw.text((col1_x + 12, bottom_y + 40), "no data - check broker/topic", font=f_small, fill=COLOR_DIM)
 
-    # Column headers
-    hdr_y = bottom_y + 20
-    draw.text((col1_x + 12, hdr_y), "HOSTNAME", font=f_small, fill=COLOR_DIM)
-    draw.text((col1_x + 140, hdr_y), "IP ADDRESS", font=f_small, fill=COLOR_DIM)
-
-    # Host list - fit as many as possible
-    row_h = 13
-    max_rows = (H - bottom_y - 38) // row_h
-    hosts = data.get("active_hosts", [])
-
-    # Sort: WiFi first, then Ethernet, then others
-    def sort_key(h):
-        iface = h.get("iface", "")
-        if "802.11" in iface:
-            return (0, h["name"])
-        elif "Ethernet" in iface:
-            return (1, h["name"])
-        return (2, h["name"])
-
-    hosts_sorted = sorted(hosts, key=sort_key)
-
-    for i, h in enumerate(hosts_sorted[:max_rows]):
-        row_y = hdr_y + 14 + i * row_h
-        name = h["name"][:18]  # Truncate to fit within left column
-        ip = h.get("ip", "")[:15]  # Truncate IP if needed
-
-        # Truncate on overflow
-        if row_y + row_h > H - 4:
-            remaining = len(hosts_sorted) - i
-            if remaining > 0:
-                draw.text((col1_x + 12, row_y), f"... +{remaining} more", font=f_small, fill=COLOR_DIM)
-            break
-
-        draw.text((col1_x + 12, row_y), name, font=f_mono, fill=COLOR_TEXT)
-        draw.text((col1_x + 140, row_y), ip, font=f_mono, fill=COLOR_DIM)
+    # ── BOTTOM RIGHT: parked note (system data) ──
+    draw_rounded_rect(draw, (col2_x, bottom_y, col2_x + col2_w, H - 1), 8, COLOR_PANEL)
+    draw.text((col2_x + 10, bottom_y + 4), "PARKED", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col2_x + 10, bottom_y + 22), "Fritz system data", font=f_small, fill=COLOR_DIM)
+    draw.text((col2_x + 10, bottom_y + 34), "(hosts, DHCP, device)", font=f_small, fill=COLOR_DIM)
+    draw.text((col2_x + 10, bottom_y + 50), f"WAN {fmt_rate(wan.get('rate_up', 0) or 0)} up", font=f_mono, fill=COLOR_DIM)
+    draw.text((col2_x + 10, bottom_y + 64), f"WAN {fmt_rate(wan.get('rate_down', 0) or 0)} dn", font=f_mono, fill=COLOR_DIM)
 
     return img
 
 
+# ── Run modes ───────────────────────────────────────────────────
+
 def run_simulated():
     """Run with simulated display, saving to screencap.png."""
     print("Running in SIMULATED mode - see screencap.png")
-    try:
-        fc = FritzConnection(address=FRITZ_IP, user=FRITZ_USER, password=FRITZ_PASSWORD)
-    except Exception as e:
-        print(f"Cannot connect to Fritz!Box: {e}")
-        sys.exit(1)
+    fritz = FritzSource()
+    fritz.start()
+    bhkw = BhkwSource()
+    bhkw.start()
 
     while not stop:
-        data = fetch_data(fc)
-        img = render(data)
+        img = render(fritz.get(), bhkw.get())
         img.save("screencap.png", "PNG")
         time.sleep(REFRESH_INTERVAL)
+    fritz.stop()
+    bhkw.stop()
     print("Stopped.")
 
 
@@ -394,7 +726,6 @@ def run_lcd():
     from library.lcd.lcd_comm_rev_d import LcdCommRevD
     from library.lcd.lcd_simulated import LcdSimulated
     from library.lcd.lcd_comm import Orientation
-    from library.log import logger
 
     if REVISION == "A":
         lcd = LcdCommRevA(com_port=COM_PORT, display_width=320, display_height=480)
@@ -415,23 +746,23 @@ def run_lcd():
     lcd.SetBrightness(level=20)
     lcd.SetOrientation(orientation=Orientation.LANDSCAPE)
 
-    try:
-        fc = FritzConnection(address=FRITZ_IP, user=FRITZ_USER, password=FRITZ_PASSWORD)
-    except Exception as e:
-        print(f"Cannot connect to Fritz!Box: {e}")
-        sys.exit(1)
+    fritz = FritzSource()
+    fritz.start()
+    bhkw = BhkwSource()
+    bhkw.start()
 
-    print(f"Fritz!Box Display running ({REFRESH_INTERVAL}s refresh). Ctrl+C to stop.")
+    print(f"Fritz!Box/BHKW Display running ({REFRESH_INTERVAL}s refresh). Ctrl+C to stop.")
 
     while not stop:
         t0 = time.perf_counter()
-        data = fetch_data(fc)
-        img = render(data)
+        img = render(fritz.get(), bhkw.get())
         lcd.DisplayPILImage(img, 0, 0)
         elapsed = time.perf_counter() - t0
         sleep_time = max(0.1, REFRESH_INTERVAL - elapsed)
         time.sleep(sleep_time)
 
+    fritz.stop()
+    bhkw.stop()
     lcd.closeSerial()
     print("Stopped.")
 
@@ -443,11 +774,15 @@ if __name__ == "__main__":
         signal.signal(signal.SIGQUIT, sighandler)
 
     import argparse
-    parser = argparse.ArgumentParser(description="Fritz!Box Turing Display")
+    parser = argparse.ArgumentParser(description="Fritz!Box + BHKW Turing Display")
     parser.add_argument("--simu", action="store_true", help="Simulated mode (saves to screencap.png)")
     parser.add_argument("--ip", default=FRITZ_IP)
     parser.add_argument("--user", default=FRITZ_USER)
     parser.add_argument("--password", default=FRITZ_PASSWORD)
+    parser.add_argument("--mqtt-host", default=MQTT_HOST)
+    parser.add_argument("--mqtt-port", type=int, default=MQTT_PORT)
+    parser.add_argument("--mqtt-user", default=MQTT_USER)
+    parser.add_argument("--mqtt-password", default=MQTT_PASSWORD)
     parser.add_argument("--interval", type=int, default=REFRESH_INTERVAL)
     parser.add_argument("--revision", default=REVISION)
     parser.add_argument("--port", default=COM_PORT)
@@ -456,6 +791,10 @@ if __name__ == "__main__":
     FRITZ_IP = args.ip
     FRITZ_USER = args.user
     FRITZ_PASSWORD = args.password
+    MQTT_HOST = args.mqtt_host
+    MQTT_PORT = args.mqtt_port
+    MQTT_USER = args.mqtt_user
+    MQTT_PASSWORD = args.mqtt_password
     REFRESH_INTERVAL = args.interval
     REVISION = args.revision
     COM_PORT = args.port
