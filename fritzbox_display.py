@@ -173,7 +173,8 @@ def fetch_fritz_wan(fc):
     """
     data = {"ts": datetime.now(), "error": None}
     if fc is None:
-        data["error"] = "fritzconnection not installed"
+        # no connection object yet (startup) - not an error, values follow
+        data["error"] = "connecting..."
         return data
 
     def call(service, action, **kw):
@@ -584,8 +585,12 @@ def render(wan, bhkw):
         draw.text((col1_x + 158, 42), acc, font=f_label, fill=COLOR_DIM)
 
     if wan.get("error") and "rate_up" not in wan:
-        draw.text((col1_x + 10, 62), "FRITZ FAIL:", font=f_label, fill=COLOR_ERR)
-        draw.text((col1_x + 10, 78), str(wan["error"])[:40], font=f_small, fill=COLOR_DIM)
+        if wan.get("error") == "connecting...":
+            draw.text((col1_x + 10, 62), "Fritz!Box:", font=f_label, fill=COLOR_DIM)
+            draw.text((col1_x + 10, 78), f"connecting to {FRITZ_IP}", font=f_small, fill=COLOR_DIM)
+        else:
+            draw.text((col1_x + 10, 62), "FRITZ FAIL:", font=f_label, fill=COLOR_ERR)
+            draw.text((col1_x + 10, 78), str(wan["error"])[:40], font=f_small, fill=COLOR_DIM)
     else:
         if wan.get("error"):
             # router unreachable: keep showing the last known usage values
@@ -766,6 +771,8 @@ def run_lcd():
         print(f"Unknown revision: {REVISION}")
         sys.exit(1)
 
+    print(f"LCD revision {REVISION}, port {COM_PORT}, {lcd.get_width()}x{lcd.get_height()}")
+
     lcd.Reset()
     lcd.InitializeComm()
     lcd.SetBrightness(level=20)
@@ -777,6 +784,12 @@ def run_lcd():
     bhkw.start()
 
     print(f"Fritz!Box/BHKW Display running ({REFRESH_INTERVAL}s refresh). Ctrl+C to stop.")
+    print(f"  Fritz!Box WAN via {FRITZ_IP}")
+    print(f"  MQTT  {MQTT_HOST}:{MQTT_PORT} user={MQTT_USER}")
+
+    # Draw something immediately so the screen is never blank while the
+    # background threads do their first (possibly slow) fetch.
+    lcd.DisplayPILImage(render(fritz.get(), bhkw.get()), 0, 0)
 
     while not stop:
         t0 = time.perf_counter()
