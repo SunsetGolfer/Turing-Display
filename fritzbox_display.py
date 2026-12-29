@@ -30,7 +30,7 @@ REVISION = "A"
 REFRESH_INTERVAL = 2
 
 # ── Fritz!Box (WAN usage) ───────────────────────────────────────
-FRITZ_IP = "192.168.178.1"
+FRITZ_IP = "192.168.1.1"
 FRITZ_USER = "weichelt"
 FRITZ_PASSWORD = "equalis88"
 FRITZ_TIMEOUT = 4  # seconds per API call
@@ -554,47 +554,47 @@ def render(wan, bhkw):
     img = Image.new("RGB", (W, H), COLOR_BG)
     draw = ImageDraw.Draw(img)
 
-    f_title = ImageFont.truetype(FONT_BOLD, 18)
-    f_label = ImageFont.truetype(FONT_BOLD, 12)
-    f_value = ImageFont.truetype(FONT_BOLD, 15)
-    f_small = ImageFont.truetype(FONT_REG, 11)
-    f_mono = ImageFont.truetype(FONT_MONO, 12)
+    f_title = ImageFont.truetype(FONT_BOLD, 22)
+    f_label = ImageFont.truetype(FONT_BOLD, 15)
+    f_value = ImageFont.truetype(FONT_BOLD, 18)
+    f_small = ImageFont.truetype(FONT_REG, 13)
+    f_mono = ImageFont.truetype(FONT_MONO, 15)
 
     ts = wan.get("ts", datetime.now())
     time_str = ts.strftime("%H:%M:%S")
 
     # ── Header bar ──
-    draw.rectangle([0, 0, W - 1, 32], fill=COLOR_HEADER)
-    draw.text((12, 7), "FRITZ!BOX", font=f_title, fill=COLOR_ACCENT)
-    draw.text((148, 9), "INTERNET USAGE", font=f_label, fill=COLOR_TEXT)
+    draw.rectangle([0, 0, W - 1, 36], fill=COLOR_HEADER)
+    draw.text((14, 7), "FRITZ!BOX", font=f_title, fill=COLOR_ACCENT)
+    draw.text((140, 10), "INTERNET USAGE", font=f_label, fill=COLOR_TEXT)
 
     link = wan.get("link", "?")
     link_color = COLOR_GREEN if link == "Up" else COLOR_ERR
-    draw.ellipse([W - 152, 12, W - 144, 20], fill=link_color)
-    draw.text((W - 138, 8), link, font=f_label, fill=link_color)
-    draw.text((W - 82, 7), time_str, font=f_value, fill=COLOR_TEXT)
+    draw.ellipse([W - 152, 12, W - 144, 24], fill=link_color)
+    draw.text((W - 138, 10), link, font=f_label, fill=link_color)
+    draw.text((W - 94, 9), time_str, font=f_value, fill=COLOR_TEXT)
 
     # ── LEFT: WAN usage (rates = actual usage, not the capacity) ──
     col1_x = 8
     col1_w = 232
-    draw_rounded_rect(draw, (col1_x, 38, col1_x + col1_w, 180), 8, COLOR_PANEL)
+    draw_rounded_rect(draw, (col1_x, 40, col1_x + col1_w, 184), 8, COLOR_PANEL)
 
-    draw.text((col1_x + 10, 42), "INTERNET CONNECTION", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col1_x + 12, 46), "INTERNET CONNECTION", font=f_label, fill=COLOR_ACCENT)
     acc = wan.get("access_type", "?")
     if acc and acc != "?":
-        draw.text((col1_x + 172, 42), acc, font=f_label, fill=COLOR_DIM)
+        draw.text((col1_x + 170, 46), acc, font=f_small, fill=COLOR_DIM)
 
     if wan.get("error") and "rate_up" not in wan:
         if wan.get("error") == "connecting...":
-            draw.text((col1_x + 10, 64), "Fritz!Box:", font=f_label, fill=COLOR_DIM)
-            draw.text((col1_x + 10, 82), f"connecting to {FRITZ_IP}", font=f_small, fill=COLOR_DIM)
+            draw.text((col1_x + 12, 70), "Fritz!Box:", font=f_label, fill=COLOR_DIM)
+            draw.text((col1_x + 12, 90), f"connecting to {FRITZ_IP}", font=f_small, fill=COLOR_DIM)
         else:
-            draw.text((col1_x + 10, 64), "FRITZ FAIL:", font=f_label, fill=COLOR_ERR)
-            draw.text((col1_x + 10, 82), str(wan["error"])[:34], font=f_small, fill=COLOR_DIM)
+            draw.text((col1_x + 12, 70), "FRITZ FAIL:", font=f_label, fill=COLOR_ERR)
+            draw.text((col1_x + 12, 90), str(wan["error"])[:34], font=f_small, fill=COLOR_DIM)
     else:
         if wan.get("error"):
             # router unreachable: keep showing the last known usage values
-            draw.text((col1_x + 10, 162), "router offline: last values", font=f_small, fill=COLOR_WARN)
+            draw.text((col1_x + 12, 166), "router offline: last values", font=f_small, fill=COLOR_WARN)
         max_up = wan.get("max_up", 0) or 0
         rate_up = wan.get("rate_up", 0) or 0
         max_down = wan.get("max_down", 0) or 0
@@ -603,49 +603,45 @@ def render(wan, bhkw):
         down_pct = (rate_down / (max_down / 8)) * 100 if max_down > 0 else 0
 
         # Upload: actual rate + bar showing how much of the line is used
-        draw.text((col1_x + 10, 60), "UP", font=f_label, fill=COLOR_UP)
-        draw_bar(draw, col1_x + 40, 62, 88, 10, up_pct, COLOR_UP)
-        draw.text((col1_x + 134, 58), fmt_rate(rate_up), font=f_mono, fill=COLOR_UP)
-        draw.text((col1_x + 10, 78), f"{up_pct:.1f}% of {fmt_bitrate_mbps(max_up)} Mbit/s", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 12, 66), "UP", font=f_label, fill=COLOR_UP)
+        draw_bar(draw, col1_x + 42, 68, 88, 10, up_pct, COLOR_UP)
+        draw.text((col1_x + 136, 64), fmt_rate(rate_up), font=f_mono, fill=COLOR_UP)
+        draw.text((col1_x + 12, 84), f"{up_pct:.1f}% of {fmt_bitrate_mbps(max_up)} Mbit/s", font=f_small, fill=COLOR_DIM)
 
         # Download
-        draw.text((col1_x + 10, 96), "DN", font=f_label, fill=COLOR_DOWN)
-        draw_bar(draw, col1_x + 40, 98, 88, 10, down_pct, COLOR_DOWN)
-        draw.text((col1_x + 134, 94), fmt_rate(rate_down), font=f_mono, fill=COLOR_DOWN)
-        draw.text((col1_x + 10, 114), f"{down_pct:.1f}% of {fmt_bitrate_mbps(max_down)} Mbit/s", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 12, 114), "DN", font=f_label, fill=COLOR_DOWN)
+        draw_bar(draw, col1_x + 42, 116, 88, 10, down_pct, COLOR_DOWN)
+        draw.text((col1_x + 136, 112), fmt_rate(rate_down), font=f_mono, fill=COLOR_DOWN)
+        draw.text((col1_x + 12, 132), f"{down_pct:.1f}% of {fmt_bitrate_mbps(max_down)} Mbit/s", font=f_small, fill=COLOR_DIM)
 
         # Totals (cumulative data through the WAN interface)
         ts_b = wan.get("total_sent", 0) or 0
         tr_b = wan.get("total_recv", 0) or 0
-        draw.text((col1_x + 10, 134), "Total out:", font=f_label, fill=COLOR_DIM)
-        draw.text((col1_x + 92, 133), fmt_bytes(int(ts_b)) if ts_b else "N/A", font=f_mono, fill=COLOR_TEXT)
-        draw.text((col1_x + 10, 150), "Total in:", font=f_label, fill=COLOR_DIM)
-        draw.text((col1_x + 92, 149), fmt_bytes(int(tr_b)) if tr_b else "N/A", font=f_mono, fill=COLOR_TEXT)
-
-        # Connection uptime
-        draw.text((col1_x + 10, 166), "conn up:", font=f_label, fill=COLOR_DIM)
-        draw.text((col1_x + 74, 165), fmt_uptime_short(wan.get("wan_uptime")), font=f_mono, fill=COLOR_TEXT)
+        draw.text((col1_x + 12, 148), "Total out:", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 78, 147), fmt_bytes(int(ts_b)) if ts_b else "N/A", font=f_mono, fill=COLOR_TEXT)
+        draw.text((col1_x + 12, 166), "Total in:", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 78, 165), fmt_bytes(int(tr_b)) if tr_b else "N/A", font=f_mono, fill=COLOR_TEXT)
 
     # ── RIGHT: BHKW from MQTT ──
     col2_x = 248
     col2_w = 224
-    draw_rounded_rect(draw, (col2_x, 38, col2_x + col2_w, 180), 8, COLOR_PANEL)
+    draw_rounded_rect(draw, (col2_x, 40, col2_x + col2_w, 184), 8, COLOR_PANEL)
 
-    draw.text((col2_x + 10, 42), "BHKW", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col2_x + 12, 46), "BHKW", font=f_label, fill=COLOR_ACCENT)
     mqtt_ok = bhkw.get("connected")
     mqtt_color = COLOR_GREEN if mqtt_ok else COLOR_ERR
-    draw.ellipse([col2_x + 56, 47, col2_x + 64, 55], fill=mqtt_color)
-    draw.text((col2_x + 68, 42), "MQTT", font=f_label, fill=mqtt_color)
+    draw.ellipse([col2_x + 58, 50, col2_x + 66, 58], fill=mqtt_color)
+    draw.text((col2_x + 70, 46), "MQTT", font=f_label, fill=mqtt_color)
 
     vals = bhkw.get("values", {})
     age = bhkw.get("last_msg_age")
     if not mqtt_ok and not vals:
-        draw.text((col2_x + 10, 64), "MQTT not connected", font=f_small, fill=COLOR_ERR)
+        draw.text((col2_x + 12, 70), "MQTT not connected", font=f_small, fill=COLOR_ERR)
         if bhkw.get("error"):
-            draw.text((col2_x + 10, 80), str(bhkw["error"])[:30], font=f_small, fill=COLOR_DIM)
+            draw.text((col2_x + 12, 86), str(bhkw["error"])[:30], font=f_small, fill=COLOR_DIM)
     elif not vals:
-        draw.text((col2_x + 10, 64), "waiting for BHKW data...", font=f_small, fill=COLOR_DIM)
-        draw.text((col2_x + 10, 80), f"broker {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
+        draw.text((col2_x + 12, 70), "waiting for BHKW data...", font=f_small, fill=COLOR_DIM)
+        draw.text((col2_x + 12, 86), f"broker {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
     else:
         # Main rows: RPM, flow, return (temperature) - the values asked for
         ret = vals.get("t_return")
@@ -656,11 +652,11 @@ def render(wan, bhkw):
             ("FLOW", fmt_temp(vals.get("t_flow")), COLOR_WARN),
             ("RET", fmt_temp(ret), COLOR_ACCENT),
         ]
-        y = 62
+        y = 64
         for label, value, color in rows:
-            draw.text((col2_x + 10, y + 2), label, font=f_label, fill=COLOR_TEXT)
-            draw.text((col2_x + 58, y), value, font=f_mono, fill=color)
-            y += 24
+            draw.text((col2_x + 16, y + 1), label, font=f_label, fill=COLOR_TEXT)
+            draw.text((col2_x + 64, y - 1), value, font=f_mono, fill=color)
+            y += 26
 
         # Optional extra values (small line)
         extra = []
@@ -671,7 +667,7 @@ def render(wan, bhkw):
         if vals.get("t_engine") is not None:
             extra.append(f"Eng {vals['t_engine']:.0f}°C")
         if extra:
-            draw.text((col2_x + 10, 136), "  ".join(extra), font=f_small, fill=COLOR_TEXT)
+            draw.text((col2_x + 12, 142), "  ".join(extra), font=f_small, fill=COLOR_TEXT)
 
         # zweiter Heizkreis / Warmwasser - kompakt, eine Zeile
         hl2 = []
@@ -682,22 +678,21 @@ def render(wan, bhkw):
         if vals.get("t_sp3") is not None:
             hl2.append(f"SP3 {vals['t_sp3']:.0f}°")
         if hl2:
-            draw.text((col2_x + 10, 152), "  ".join(hl2), font=f_small, fill=COLOR_DIM)
+            draw.text((col2_x + 12, 158), "  ".join(hl2), font=f_small, fill=COLOR_DIM)
 
         if age is not None:
-            draw.text((col2_x + 10, 168), f"last msg {age:.0f}s ago", font=f_small, fill=COLOR_DIM)
+            draw.text((col2_x + 12, 174), f"last msg {age:.0f}s ago", font=f_small, fill=COLOR_DIM)
         if not mqtt_ok:
-            draw.text((col2_x + 150, 168), "MQTT offline", font=f_small, fill=COLOR_WARN)
+            draw.text((col2_x + 150, 174), "MQTT offline", font=f_small, fill=COLOR_WARN)
 
     # ── BOTTOM LEFT: BHKW details + status ──
-    bottom_y = 188
+    bottom_y = 192
     draw_rounded_rect(draw, (col1_x, bottom_y, col1_x + col1_w, H - 1), 8, COLOR_PANEL)
-    draw.text((col1_x + 12, bottom_y + 4), "BHKW - MQTT", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col1_x + 12, bottom_y + 20), f"broker: {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
+    draw.text((col1_x + 14, bottom_y + 4), "BHKW - MQTT", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col1_x + 14, bottom_y + 22), f"broker: {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
 
     # show values whenever we have them, even if the broker just dropped
     if vals:
-        # 5 rows of 15px fit between y=222 and bottom=320
         rows2 = [
             ("Engine temp", fmt_temp(vals.get("t_engine")) if vals.get("t_engine") is not None else "--"),
             ("Outside", fmt_temp(vals.get("t_outside")) if vals.get("t_outside") is not None else "--"),
@@ -706,27 +701,31 @@ def render(wan, bhkw):
             ("Energy", f"{vals['energy_el']/1000:.1f} MWh" if vals.get("energy_el") is not None else "--"),
             ("State", str(vals.get("state_hint")) if vals.get("state_hint") is not None else "--"),
         ]
-        y = bottom_y + 32
+        y = bottom_y + 36
         for label, value in rows2:
-            if y + 13 > H - 2:
+            if y + 15 > H - 1:
                 break
-            draw.text((col1_x + 12, y), label, font=f_small, fill=COLOR_DIM)
-            draw.text((col1_x + 96, y - 2), str(value), font=f_mono, fill=COLOR_TEXT)
-            y += 14
+            draw.text((col1_x + 14, y), label, font=f_small, fill=COLOR_DIM)
+            draw.text((col1_x + 108, y - 2), str(value), font=f_mono, fill=COLOR_TEXT)
+            y += 15
     elif mqtt_ok:
-        draw.text((col1_x + 12, bottom_y + 40), "waiting for BHKW values...", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 14, bottom_y + 46), "waiting for BHKW values...", font=f_small, fill=COLOR_DIM)
     else:
-        draw.text((col1_x + 12, bottom_y + 40), "no data - check broker/topic", font=f_small, fill=COLOR_DIM)
+        draw.text((col1_x + 14, bottom_y + 46), "no data - check broker/topic", font=f_small, fill=COLOR_DIM)
 
     # ── BOTTOM RIGHT: parked note (system data) ──
     draw_rounded_rect(draw, (col2_x, bottom_y, col2_x + col2_w, H - 1), 8, COLOR_PANEL)
-    draw.text((col2_x + 10, bottom_y + 4), "PARKED", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col2_x + 10, bottom_y + 22), "Fritz system data", font=f_small, fill=COLOR_DIM)
-    draw.text((col2_x + 10, bottom_y + 36), "(hosts, DHCP, device)", font=f_small, fill=COLOR_DIM)
-    draw.text((col2_x + 10, bottom_y + 54), f"WAN {fmt_rate(wan.get('rate_up', 0) or 0)} up", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col2_x + 10, bottom_y + 70), f"WAN {fmt_rate(wan.get('rate_down', 0) or 0)} dn", font=f_mono, fill=COLOR_TEXT)
+    draw.text((col2_x + 12, bottom_y + 4), "PARKED", font=f_label, fill=COLOR_ACCENT)
+    draw.text((col2_x + 12, bottom_y + 22), "Fritz system data", font=f_small, fill=COLOR_DIM)
+    draw.text((col2_x + 12, bottom_y + 36), "(hosts, DHCP, device)", font=f_small, fill=COLOR_DIM)
+    draw.text((col2_x + 12, bottom_y + 56), f"WAN {fmt_rate(wan.get('rate_up', 0) or 0)} up", font=f_mono, fill=COLOR_TEXT)
+    draw.text((col2_x + 12, bottom_y + 76), f"WAN {fmt_rate(wan.get('rate_down', 0) or 0)} dn", font=f_mono, fill=COLOR_TEXT)
+    draw.text((col2_x + 12, bottom_y + 96), f"sent {fmt_bytes(int(wan.get('total_sent', 0) or 0))}", font=f_mono, fill=COLOR_DIM)
+    draw.text((col2_x + 12, bottom_y + 116), f"recv {fmt_bytes(int(wan.get('total_recv', 0) or 0))}", font=f_mono, fill=COLOR_DIM)
 
     return img
+
+
 
 
 # ── Run modes ───────────────────────────────────────────────────
