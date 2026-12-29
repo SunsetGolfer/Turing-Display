@@ -723,12 +723,24 @@ def render(wan, bhkw):
     # ── BOTTOM RIGHT: parked note (system data) ──
     draw_rounded_rect(draw, (col2_x, bottom_y, col2_x + col2_w, H - 1), 8, COLOR_PANEL)
     draw.text((col2_x + 12, bottom_y + 4), "PARKED", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col2_x + 12, bottom_y + 22), "Fritz system data", font=f_small, fill=COLOR_DIM)
-    draw.text((col2_x + 12, bottom_y + 36), "(hosts, DHCP, device)", font=f_small, fill=COLOR_DIM)
-    draw.text((col2_x + 12, bottom_y + 56), f"WAN {fmt_rate(wan.get('rate_up', 0) or 0)} up", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col2_x + 12, bottom_y + 76), f"WAN {fmt_rate(wan.get('rate_down', 0) or 0)} dn", font=f_mono, fill=COLOR_TEXT)
-    draw.text((col2_x + 12, bottom_y + 96), f"sent {fmt_bytes(int(wan.get('total_sent', 0) or 0))}", font=f_mono, fill=COLOR_DIM)
-    draw.text((col2_x + 12, bottom_y + 116), f"recv {fmt_bytes(int(wan.get('total_recv', 0) or 0))}", font=f_mono, fill=COLOR_DIM)
+    draw.text((col2_x + 12, bottom_y + 18), "Fritz system data", font=f_small, fill=COLOR_DIM)
+    ts_b = wan.get("total_sent", 0) or 0
+    tr_b = wan.get("total_recv", 0) or 0
+    max_up = wan.get("max_up", 0) or 0
+    max_down = wan.get("max_down", 0) or 0
+    parked_lines = [
+        ("Total out", fmt_bytes(int(ts_b)) if ts_b else "N/A"),
+        ("Total in", fmt_bytes(int(tr_b)) if tr_b else "N/A"),
+        ("Max out", fmt_bitrate_mbps(max_up) + " Mbit" if max_up else "N/A"),
+        ("Max in", fmt_bitrate_mbps(max_down) + " Mbit" if max_down else "N/A"),
+    ]
+    y = bottom_y + 34
+    for label, val in parked_lines:
+        if y + 15 > H - 1:
+            break
+        draw.text((col2_x + 12, y), label, font=f_small, fill=COLOR_DIM)
+        draw.text((col2_x + 90, y - 2), str(val), font=f_mono, fill=COLOR_TEXT)
+        y += 17
 
     return img
 
