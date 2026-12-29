@@ -41,6 +41,7 @@ PARK_FRITZ_SYSTEM = True
 # ── MQTT (BHKW values) ──────────────────────────────────────────
 MQTT_HOST = "192.168.1.3"
 MQTT_PORT = 1883
+MQTT_STALE_TIMEOUT = 300  # 5 minutes
 MQTT_USER = "mqtt"
 MQTT_PASSWORD = "mqtt4all"
 MQTT_TLS = False
@@ -647,10 +648,15 @@ def render(wan, bhkw):
         ret = vals.get("t_return")
         if ret is None:
             ret = vals.get("t_return2")
+        ages = bhkw.get("ages", {})
+        def pick_color(key, default):
+            return COLOR_ERR if ages.get(key, 0) > MQTT_STALE_TIMEOUT else default
+
+        ret_key = "t_return" if vals.get("t_return") is not None else "t_return2"
         rows = [
-            ("RPM", fmt_rpm(vals.get("rpm")), COLOR_ACCENT2),
-            ("FLOW", fmt_temp(vals.get("t_flow")), COLOR_WARN),
-            ("RET", fmt_temp(ret), COLOR_ACCENT),
+            ("RPM", fmt_rpm(vals.get("rpm")), pick_color("rpm", COLOR_ACCENT2)),
+            ("FLOW", fmt_temp(vals.get("t_flow")), pick_color("t_flow", COLOR_WARN)),
+            ("RET", fmt_temp(ret), pick_color(ret_key, COLOR_ACCENT)),
         ]
         y = 64
         for label, value, color in rows:
@@ -694,19 +700,20 @@ def render(wan, bhkw):
     # show values whenever we have them, even if the broker just dropped
     if vals:
         rows2 = [
-            ("Engine temp", fmt_temp(vals.get("t_engine")) if vals.get("t_engine") is not None else "--"),
-            ("Outside", fmt_temp(vals.get("t_outside")) if vals.get("t_outside") is not None else "--"),
-            ("Elec power", f"{vals['power_el']:.0f} W" if vals.get("power_el") is not None else "--"),
-            ("Therm power", f"{vals['power_th']:.0f} W" if vals.get("power_th") is not None else "--"),
-            ("Energy", f"{vals['energy_el']/1000:.1f} MWh" if vals.get("energy_el") is not None else "--"),
-            ("State", str(vals.get("state_hint")) if vals.get("state_hint") is not None else "--"),
+            ("Engine temp", "t_engine", fmt_temp(vals.get("t_engine")) if vals.get("t_engine") is not None else "--"),
+            ("Outside", "t_outside", fmt_temp(vals.get("t_outside")) if vals.get("t_outside") is not None else "--"),
+            ("Elec power", "power_el", f"{vals['power_el']:.0f} W" if vals.get("power_el") is not None else "--"),
+            ("Therm power", "power_th", f"{vals['power_th']:.0f} W" if vals.get("power_th") is not None else "--"),
+            ("Energy", "energy_el", f"{vals['energy_el']/1000:.1f} MWh" if vals.get("energy_el") is not None else "--"),
+            ("State", "state_hint", str(vals.get("state_hint")) if vals.get("state_hint") is not None else "--"),
         ]
         y = bottom_y + 36
-        for label, value in rows2:
+        for label, key, value in rows2:
             if y + 15 > H - 1:
                 break
+            v_color = pick_color(key, COLOR_TEXT)
             draw.text((col1_x + 14, y), label, font=f_small, fill=COLOR_DIM)
-            draw.text((col1_x + 108, y - 2), str(value), font=f_mono, fill=COLOR_TEXT)
+            draw.text((col1_x + 108, y - 2), str(value), font=f_mono, fill=v_color)
             y += 15
     elif mqtt_ok:
         draw.text((col1_x + 14, bottom_y + 46), "waiting for BHKW values...", font=f_small, fill=COLOR_DIM)
