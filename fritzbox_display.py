@@ -55,15 +55,24 @@ MQTT_RECONNECT_DELAY = 5
 # The topic list is tried in order: dedicated topic first, then the aggregate
 # stream (bhkw/#: {"MomoRpm": 2311, ...}).
 BHKW_FIELDS = [
-    ("rpm", ["MomoRpm", "ZeusRpm", "Drehzahl", "RPM"], "u/min"),
-    ("t_flow", ["T_VL_BHKW", "T_InletHK1", "T_Vorlauf", "VL"], "°C"),
-    ("t_return", ["T_RL_BHKW", "T_OutletHK1", "T_Ruecklauf", "RL"], "°C"),
-    ("t_engine", ["T_Engine"], "°C"),
-    ("t_outside", ["T_Extern"], "°C"),
-    ("power_el", ["ElPower"], "W"),
-    ("power_th", ["ThPower"], "W"),
+    ("rpm", ["rpm_ist", "MomoRpm", "ZeusRpm", "Drehzahl", "RPM"], "u/min"),
+    ("t_flow", ["vorlauf_hk1_ist", "T_VL_BHKW", "T_InletHK1", "T_Vorlauf", "VL"], "°C"),
+    ("t_return", ["ruecklauf_hk1", "T_RL_BHKW", "T_OutletHK1", "T_Ruecklauf", "RL"], "°C"),
+    ("t_return2", ["ruecklauf_hk2"], "°C"),
+    ("t_flow2", ["vorlauf_hk2"], "°C"),
+    ("t_outside", ["temp_aussen", "T_Extern"], "°C"),
+    ("t_ww", ["temp_sp1", "T_SP1_WW"], "°C"),
+    ("t_sp2", ["temp_sp2", "T_SP2_mitte"], "°C"),
+    ("t_sp3", ["temp_sp3", "T_SP3_unten"], "°C"),
+    ("energy_el", ["energie_el_kwh"], "kWh"),
+    ("hours", ["betriebsstunden_h"], "h"),
+    ("t_engine", ["kuehlfluessigkeit_c", "T_Engine"], "°C"),
+    ("power_el", ["power_elec", "ElPower"], "W"),
+    ("power_th", ["power_therm", "ThPower"], "W"),
+    ("rpm_set", ["rpm_setpoint"], "u/min"),
     ("workload", ["_WorkLoad"], "%"),
-    ("chp_mode", ["ChpMode"], ""),
+    ("chp_mode", ["state_code", "ChpMode"], ""),
+    ("state_hint", ["state_hint"], ""),
 ]
 
 # Fallback: aggregate topic with all values in one JSON payload
@@ -151,7 +160,7 @@ def fmt_temp(value):
 def fmt_rpm(value):
     if value is None:
         return "--"
-    return f"{int(round(float(value)))} U/min"
+    return f"{int(round(float(value))):>4} U/min"
 
 
 # ── Fritz!Box WAN data (usage, not capacity) ────────────────────
@@ -634,10 +643,13 @@ def render(wan, bhkw):
         draw.text((col2_x + 10, 74), f"broker {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
     else:
         # Rows: RPM, flow, return (temperature) - the values asked for
+        ret = vals.get("t_return")
+        if ret is None:
+            ret = vals.get("t_return2")
         rows = [
             ("RPM", fmt_rpm(vals.get("rpm")), COLOR_ACCENT2),
             ("FLOW", fmt_temp(vals.get("t_flow")), COLOR_WARN),
-            ("RET", fmt_temp(vals.get("t_return")), COLOR_ACCENT),
+            ("RET", fmt_temp(ret), COLOR_ACCENT),
         ]
         y = 60
         for label, value, color in rows:
@@ -656,32 +668,45 @@ def render(wan, bhkw):
         if extra:
             draw.text((col2_x + 10, 128), "  ".join(extra), font=f_small, fill=COLOR_DIM)
 
+        # zweiter Heizkreis (nur falls vorhanden) - kompakt, eine Zeile
+        hl2 = []
+        if vals.get("t_flow2") is not None:
+            hl2.append(f"HK2 {vals['t_flow2']:.0f}°")
+        if vals.get("t_ww") is not None:
+            hl2.append(f"WW {vals['t_ww']:.0f}°")
+        if vals.get("t_sp3") is not None:
+            hl2.append(f"SP3 {vals['t_sp3']:.0f}°")
+        if hl2:
+            draw.text((col2_x + 10, 140), "  ".join(hl2), font=f_small, fill=COLOR_DIM)
+
         if age is not None:
-            draw.text((col2_x + 10, 146), f"last msg {age:.0f}s ago", font=f_small, fill=COLOR_DIM)
+            draw.text((col2_x + 10, 154), f"last msg {age:.0f}s ago", font=f_small, fill=COLOR_DIM)
         if not mqtt_ok:
-            draw.text((col2_x + 10, 160), "MQTT offline", font=f_small, fill=COLOR_WARN)
+            draw.text((col2_x + 10, 166), "MQTT offline", font=f_small, fill=COLOR_WARN)
 
     # ── BOTTOM: BHKW details + status ──
     bottom_y = 186
     draw_rounded_rect(draw, (col1_x, bottom_y, col1_x + col1_w, H - 1), 8, COLOR_PANEL)
     draw.text((col1_x + 12, bottom_y + 4), "BHKW - MQTT", font=f_label, fill=COLOR_ACCENT)
-    draw.text((col1_x + 12, bottom_y + 22), f"broker: {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
+    draw.text((col1_x + 12, bottom_y + 18), f"broker: {MQTT_HOST}", font=f_small, fill=COLOR_DIM)
 
     # show values whenever we have them, even if the broker just dropped
     if vals:
+        # 6 rows of 13px fit between y=220 and bottom=320
         rows2 = [
             ("Engine temp", fmt_temp(vals.get("t_engine")) if vals.get("t_engine") is not None else "--"),
             ("Outside", fmt_temp(vals.get("t_outside")) if vals.get("t_outside") is not None else "--"),
-            ("Workload", f"{vals['workload']:.0f} %" if vals.get("workload") is not None else "--"),
             ("Elec power", f"{vals['power_el']:.0f} W" if vals.get("power_el") is not None else "--"),
             ("Therm power", f"{vals['power_th']:.0f} W" if vals.get("power_th") is not None else "--"),
+            ("Energy", f"{vals['energy_el']/1000:.1f} MWh" if vals.get("energy_el") is not None else "--"),
+            ("State", str(vals.get("state_hint")) if vals.get("state_hint") is not None else "--"),
         ]
-        y = bottom_y + 40
+        y = bottom_y + 32
         for label, value in rows2:
-            if y + 12 > H - 4:
+            if y + 12 > H - 2:
                 break
             draw.text((col1_x + 12, y), label, font=f_small, fill=COLOR_DIM)
-            draw.text((col1_x + 100, y), value, font=f_mono, fill=COLOR_TEXT)
+            draw.text((col1_x + 92, y), str(value), font=f_mono, fill=COLOR_TEXT)
             y += 13
     elif mqtt_ok:
         draw.text((col1_x + 12, bottom_y + 40), "waiting for BHKW values...", font=f_small, fill=COLOR_DIM)
