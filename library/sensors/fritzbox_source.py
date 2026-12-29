@@ -1,6 +1,7 @@
 # Fritz!Box data source - shared connection and cached data
-# Fast: WAN rates, IP, DHCP (few API calls)
-# Slow: host enumeration (many API calls) - done less frequently
+# Fast (every 2s): WAN rates only
+# Slow (every 60s): IP, DHCP, hosts, status
+# Version: 1.2.0 - 2026-03-20
 
 import threading
 import time
@@ -15,9 +16,10 @@ FRITZ_PASSWORD = config.CONFIG_DATA["config"].get("FRITZ_PASSWORD", "")
 _cache = {}
 _cache_lock = threading.Lock()
 _fc = None
-_last_fetch = 0
-_host_fetch_cycle = 0
-HOST_FETCH_INTERVAL = 10  # fetch hosts every N cycles
+_last_fast_fetch = 0
+_last_slow_fetch = 0
+_cycle_count = 0
+SLOW_FETCH_CYCLES = 30  # 30 cycles * 2s = 60s
 
 
 def _get_fc():
@@ -27,85 +29,111 @@ def _get_fc():
     return _fc
 
 
-def _ensure_fresh():
-    """Fetch data from Fritz!Box. Fast data every call, slow data less often."""
-    global _last_fetch, _cache, _host_fetch_cycle
-    now = time.time()
-    if now - _last_fetch < 1:
-        return
+def _fetch_fast(fc):
+    """Fetch fast-changing data: rates and totals."""
+    data = {}
+    addon = fc.call_action("WANCommonIFC1", "GetAddonInfos")
+    data["rate_up"] = addon.get("NewByteSendRate", 0)
+    data["rate_down"] = addon.get("NewByteReceiveRate", 0)
+    data["total_sent"] = addon.get("NewX_AVM_DE_TotalBytesSent64") or addon.get("NewTotalBytesSent", 0)
+    data["total_recv"] = addon.get("NewX_AVM_DE_TotalBytesReceived64") or addon.get("NewTotalBytesReceived", 0)
+    return data
 
+
+def _fetch_slow(fc):
+    """Fetch slow-changing data: IP, DHCP, WAN info, hosts."""
+    data = {}
+    
+    # WAN link
+    wan = fc.call_action("WANCommonIFC1", "GetCommonLinkProperties")
+    data["access_type"] = wan.get("NewWANAccessType", "?")
+    data["max_up"] = wan.get("NewLayer1UpstreamMaxBitRate", 0)
+    data["max_down"] = wan.get("NewLayer1DownstreamMaxBitRate", 0)
+    data["link_status"] = wan.get("NewPhysicalLinkStatus", "?")
+
+    # DNS
+    addon = fc.call_action("WANCommonIFC1", "GetAddonInfos")
+    data["dns1"] = addon.get("NewDNSServer1", "")
+
+    # External IP
+    ext_ip = "?"
+    for svc in ["WANIPConn1", "WANPPPConnection1"]:
+        try:
+            ext_ip = fc.call_action(svc, "GetExternalIPAddress").get("NewExternalIPAddress", "?")
+            break
+        except Exception:
+            continue
+    data["ext_ip"] = ext_ip
+
+    # WAN status
+    try:
+        st = fc.call_action("WANIPConn1", "GetStatusInfo")
+        data["wan_status"] = st.get("NewConnectionStatus", "?")
+        data["wan_uptime"] = st.get("NewUptime")
+    except Exception:
+        data["wan_status"] = "?"
+        data["wan_uptime"] = None
+
+    # DHCP
+    dhcp = fc.call_action("LANHostConfigManagement1", "GetInfo")
+    data["dhcp_enabled"] = dhcp.get("NewDHCPServerEnable", False)
+    data["dhcp_min"] = dhcp.get("NewMinAddress", "")
+    data["dhcp_max"] = dhcp.get("NewMaxAddress", "")
+    data["router_ip"] = dhcp.get("NewIPRouters", "")
+
+    # Hosts
+    try:
+        cnt = fc.call_action("Hosts1", "GetHostNumberOfEntries").get("NewHostNumberOfEntries", 0)
+        data["host_count"] = cnt
+        active = 0
+        dhcp_count = 0
+        static_count = 0
+        for i in range(min(cnt, 300)):
+            try:
+                h = fc.call_action("Hosts1", "GetGenericHostEntry", NewIndex=i)
+                if h.get("NewActive"):
+                    active += 1
+                    if h.get("NewAddressSource") == "DHCP":
+                        dhcp_count += 1
+                    else:
+                        static_count += 1
+            except Exception:
+                continue
+        data["active_hosts"] = active
+        data["dhcp_count"] = dhcp_count
+        data["static_count"] = static_count
+    except Exception:
+        pass
+
+    return data
+
+
+def _ensure_fresh():
+    """Fetch data from Fritz!Box. Fast data every call, slow data every N cycles."""
+    global _last_fast_fetch, _last_slow_fetch, _cache, _cycle_count
+    now = time.time()
+    
     with _cache_lock:
-        if now - _last_fetch < 1:
-            return
         data = {}
         try:
             fc = _get_fc()
-
-            # WAN link (fast - 1 call)
-            wan = fc.call_action("WANCommonIFC1", "GetCommonLinkProperties")
-            data["access_type"] = wan.get("NewWANAccessType", "?")
-            data["max_up"] = wan.get("NewLayer1UpstreamMaxBitRate", 0)
-            data["max_down"] = wan.get("NewLayer1DownstreamMaxBitRate", 0)
-            data["link_status"] = wan.get("NewPhysicalLinkStatus", "?")
-
-            # Addon rates + totals (fast - 1 call)
-            addon = fc.call_action("WANCommonIFC1", "GetAddonInfos")
-            data["rate_up"] = addon.get("NewByteSendRate", 0)
-            data["rate_down"] = addon.get("NewByteReceiveRate", 0)
-            data["total_sent"] = addon.get("NewX_AVM_DE_TotalBytesSent64") or addon.get("NewTotalBytesSent", 0)
-            data["total_recv"] = addon.get("NewX_AVM_DE_TotalBytesReceived64") or addon.get("NewTotalBytesReceived", 0)
-            data["dns1"] = addon.get("NewDNSServer1", "")
-
-            # External IP (fast - 1 call)
-            ext_ip = "?"
-            for svc in ["WANIPConn1", "WANPPPConnection1"]:
-                try:
-                    ext_ip = fc.call_action(svc, "GetExternalIPAddress").get("NewExternalIPAddress", "?")
-                    break
-                except Exception:
-                    continue
-            data["ext_ip"] = ext_ip
-
-            # WAN status (fast - 1 call)
-            try:
-                st = fc.call_action("WANIPConn1", "GetStatusInfo")
-                data["wan_status"] = st.get("NewConnectionStatus", "?")
-                data["wan_uptime"] = st.get("NewUptime")
-            except Exception:
-                data["wan_status"] = "?"
-                data["wan_uptime"] = None
-
-            # DHCP (fast - 1 call)
-            dhcp = fc.call_action("LANHostConfigManagement1", "GetInfo")
-            data["dhcp_enabled"] = dhcp.get("NewDHCPServerEnable", False)
-            data["dhcp_min"] = dhcp.get("NewMinAddress", "")
-            data["dhcp_max"] = dhcp.get("NewMaxAddress", "")
-            data["router_ip"] = dhcp.get("NewIPRouters", "")
-
-            # Hosts - SLOW, only fetch every N cycles
-            _host_fetch_cycle += 1
-            if _host_fetch_cycle >= HOST_FETCH_INTERVAL or "host_count" not in _cache:
-                _host_fetch_cycle = 0
-                try:
-                    cnt = fc.call_action("Hosts1", "GetHostNumberOfEntries").get("NewHostNumberOfEntries", 0)
-                    data["host_count"] = cnt
-                    active = 0
-                    for i in range(min(cnt, 300)):
-                        try:
-                            h = fc.call_action("Hosts1", "GetGenericHostEntry", NewIndex=i)
-                            if h.get("NewActive"):
-                                active += 1
-                        except Exception:
-                            continue
-                    data["active_hosts"] = active
-                except Exception:
-                    pass
+            
+            # Fast data: fetch every time (rate limited to 0.5s)
+            if now - _last_fast_fetch >= 0.5:
+                data.update(_fetch_fast(fc))
+                _last_fast_fetch = now
+            
+            # Slow data: fetch every N cycles
+            _cycle_count += 1
+            if _cycle_count >= SLOW_FETCH_CYCLES or "ext_ip" not in _cache:
+                _cycle_count = 0
+                data.update(_fetch_slow(fc))
+                _last_slow_fetch = now
 
         except Exception as e:
             data["error"] = str(e)
 
         _cache.update(data)
-        _last_fetch = now
 
 
 def get(key, default=None):

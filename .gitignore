@@ -141,3 +141,8 @@ screencap.png
 tmp
 
 external/LibreHardwareMonitor/LibreHardwareMonitorLib.sys
+
+# Local runtime output / temp files
+nohup.out
+*.swp
+.git-rewrite/
