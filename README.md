@@ -119,3 +119,14 @@ If you have trouble running the program as described in the wiki, please check [
 
 [![Star History Chart](https://api.star-history.com/svg?repos=mathoudebine/turing-smart-screen-python&type=Date)](https://star-history.com/#mathoudebine/turing-smart-screen-python&Date)
 
+
+## FritzBox/BHKW Monitor Features
+- **FritzBox WAN Usage**: Real-time traffic monitoring (up/down rates, % of line, totals, peak rates).
+- **BHKW Monitoring**: MQTT-based BHKW status (RPM, temperatures, power, energy).
+- **Stale Data Warning**: BHKW values older than 5 minutes turn red to indicate MQTT issues.
+- **System Monitoring**: Runs as a `systemd` service (`fritzbox-display.service`).
+- **Data Display**:
+    - **Top**: FritzBox Internet WAN usage.
+    - **Right**: Live BHKW status.
+    - **Bottom-Left**: BHKW MQTT details.
+    - **Bottom-Right (Parked)**: System totals (Out/In, Max Capacity, Observed Peaks).
