@@ -236,6 +236,9 @@ class FritzSource:
         self._thread = None
         self._stop = False
         self._last_attempt = 0.0
+        # peak measured rates (bytes/s) from last successful fetch
+        self._peak_rate_up = 0
+        self._peak_rate_down = 0
 
     def start(self):
         if FritzConnection is None:
@@ -272,6 +275,13 @@ class FritzSource:
             with self._lock:
                 if not data.get("error"):
                     self._data = data
+                    # track peak rates (bytes/s)
+                    rate_up = data.get("rate_up", 0) or 0
+                    rate_down = data.get("rate_down", 0) or 0
+                    if rate_up > self._peak_rate_up:
+                        self._peak_rate_up = rate_up
+                    if rate_down > self._peak_rate_down:
+                        self._peak_rate_down = rate_down
                 else:
                     # keep showing the last valid values while the router is unreachable
                     last = self._data if not self._data.get("error") else {}
@@ -728,19 +738,25 @@ def render(wan, bhkw):
     tr_b = wan.get("total_recv", 0) or 0
     max_up = wan.get("max_up", 0) or 0
     max_down = wan.get("max_down", 0) or 0
+    peak_up = wan.get("peak_rate_up", 0) or 0
+    peak_down = wan.get("peak_rate_down", 0) or 0
+    peak_up_str = fmt_rate(peak_up) + "/s" if peak_up else "–"
+    peak_down_str = fmt_rate(peak_down) + "/s" if peak_down else "–"
     parked_lines = [
         ("Total out", fmt_bytes(int(ts_b)) if ts_b else "N/A"),
         ("Total in", fmt_bytes(int(tr_b)) if tr_b else "N/A"),
         ("Max out", fmt_bitrate_mbps(max_up) + " Mbit" if max_up else "N/A"),
         ("Max in", fmt_bitrate_mbps(max_down) + " Mbit" if max_down else "N/A"),
+        ("Peak up", peak_up_str),
+        ("Peak dn", peak_down_str),
     ]
-    y = bottom_y + 34
+    y = bottom_y + 30
     for label, val in parked_lines:
-        if y + 15 > H - 1:
+        if y + 14 > H - 1:
             break
         draw.text((col2_x + 12, y), label, font=f_small, fill=COLOR_DIM)
-        draw.text((col2_x + 90, y - 2), str(val), font=f_mono, fill=COLOR_TEXT)
-        y += 17
+        draw.text((col2_x + 88, y - 2), str(val), font=f_mono, fill=COLOR_TEXT)
+        y += 16
 
     return img
 
